@@ -1,0 +1,70 @@
+﻿================================================================================
+ПРАВИЛА СБОРКИ И ТЕСТИРОВАНИЯ (ОБЯЗАТЕЛЬНО ПРОЧИТАТЬ)
+================================================================================
+Проект: INAI Hackathon Platform (Java 17, Spring Boot 3.3.5, Maven Wrapper, H2)
+
+1. Проверка тестов (в корне распакованной папки):
+     .\mvnw.cmd test
+   Сейчас все 26 тестов проходят (BUILD SUCCESS). После твоих правок все тесты
+   (включая твой новый тест) также должны быть зелёными!
+
+2. Локальный запуск приложения (чтобы проверить руками в браузере):
+     .\mvnw.cmd spring-boot:run
+   После запуска сайт доступен на http://localhost:8080
+
+3. ОБЩИЕ ЗАПРЕТЫ:
+   - НЕ меняй существующие URL (@GetMapping / @PostMapping), имена полей HTML-форм
+     и названия атрибутов в model.addAttribute(...).
+   - НЕ меняй сигнатуры (имена и параметры) существующих публичных методов, которые
+     вызываются в других классах или тестах.
+   - Меняй ТОЛЬКО файлы, указанные в твоём задании ниже.
+================================================================================
+
+РАЗРАБОТЧИК 6 — ЖЮРИ, ПОДСЧЁТ БАЛЛОВ, ОБРАБОТКА ОШИБОК И АУДИТ
+Сложность: MIDDLE
+================================================================================
+Твои файлы:
+  - src/main/java/kg/inai/hackathon/service/ScoringService.java
+  - src/main/java/kg/inai/hackathon/service/JuryService.java
+  - src/main/java/kg/inai/hackathon/controller/GlobalExceptionHandler.java
+  - src/main/java/kg/inai/hackathon/service/AuditService.java
+  - Новый простой тест (проверка обрезания длинной строки в AuditService или 400/404 в GlobalExceptionHandler)
+
+ЧТО НУЖНО СДЕЛАТЬ:
+1. [ScoringService.java]:
+   - Добавь защиту от деления на ноль: если у критерия maxScore <= 0,
+     пропускай его с log.warn(...), чтобы расчёт не падал с ArithmeticException.
+   - Добавь краткие, понятные комментарии в методе calculateResults(...) над
+     шагами подсчёта взвешенной суммы и tie-breaking (правил ничьей).
+2. [JuryService.java]:
+   - При сохранении оценки или черновика (saveScores(...)) явно проверяй, что
+     каждый балл находится строго в диапазоне от 0 до criterion.getMaxScore()
+     и окно оценки открыто.
+3. [GlobalExceptionHandler.java]:
+   - Добавь два @ExceptionHandler:
+     * для IllegalArgumentException и IllegalStateException -> HTTP 400
+       (errorTitle = "Некорректные данные", errorMessage = ex.getMessage());
+     * для NoSuchElementException -> HTTP 404
+       (errorTitle = "Не найдено (404)", errorMessage = "Запрашиваемый объект не найден").
+4. [AuditService.java]:
+   - Перед сохранением AuditLog обрезай oldValue и newValue (например, до
+     500 символов с добавлением "..."), чтобы длинный текст не вызывал ошибку БД.
+5. [Тест]:
+   - Допиши 1 простой тест на обрезание длинной строки в AuditService или на
+     ответ 400/404 в GlobalExceptionHandler.
+
+ЧТО НЕ НАДО ДЕЛАТЬ:
+  - ЗАПРЕЩЕНО менять формулу подсчёта баллов Σ (avg(c,t) / max(c) * w(c)) и
+    правила разрешения ничьих (tie-breaking) в ScoringService!
+  - НЕ трогай логику слепого оценивания в JuryService (чужие оценки скрыты,
+    пока окно оценки не закрыто).
+  - НЕ меняй существующие обработчики AccessDeniedException (403) и Exception (500).
+
+ЧТО ОПТИМИЗИРОВАТЬ:
+  - Устрани превращение пользовательских ошибок ввода (IllegalArgumentException,
+    IllegalStateException, NoSuchElementException) в ложные 500-ошибки.
+  - Защити таблицу audit_logs от переполнения длинными строками и ScoringService
+    от деления на ноль.
+
+ЧТО СДАТЬ ТИМЛИДУ:
+  Обновлённые 4 файла + 1 тест после прохождения .\mvnw.cmd test

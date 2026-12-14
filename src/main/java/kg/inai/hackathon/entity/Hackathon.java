@@ -22,7 +22,6 @@ public class Hackathon {
     @Column(name = "short_description", nullable = false, length = 300)
     private String shortDescription;
 
-    @Lob
     @Column(name = "task_text", nullable = false, columnDefinition = "TEXT")
     private String taskText;
 

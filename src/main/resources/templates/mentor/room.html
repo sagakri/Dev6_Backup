@@ -30,15 +30,20 @@
         <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:0.5rem;margin-top:1rem;">
             <div style="display:flex;gap:0.4rem;flex-wrap:wrap;">
                 <a th:href="@{/mentor/room(filter='unreviewed', sort=${sort})}" class="btn btn-sm"
-                   th:classappend="${filter == 'unreviewed'} ? 'btn-primary' : 'btn-outline'">Не проверено</a>
+                   th:classappend="${filter == 'unreviewed'} ? 'btn-primary' : 'btn-outline'"
+                   th:text="${'Не проверено (' + unreviewedCount + ')'}">Не проверено</a>
                 <a th:href="@{/mentor/room(filter='all', sort=${sort})}" class="btn btn-sm"
-                   th:classappend="${filter == 'all'} ? 'btn-primary' : 'btn-outline'">Все</a>
+                   th:classappend="${filter == 'all'} ? 'btn-primary' : 'btn-outline'"
+                   th:text="${'Все (' + totalCount + ')'}">Все</a>
                 <a th:href="@{/mentor/room(filter='APPROVED', sort=${sort})}" class="btn btn-sm"
-                   th:classappend="${filter == 'APPROVED'} ? 'btn-primary' : 'btn-outline'">Допущено</a>
+                   th:classappend="${filter == 'APPROVED'} ? 'btn-primary' : 'btn-outline'"
+                   th:text="${'Допущено (' + approvedCount + ')'}">Допущено</a>
                 <a th:href="@{/mentor/room(filter='REJECTED', sort=${sort})}" class="btn btn-sm"
-                   th:classappend="${filter == 'REJECTED'} ? 'btn-primary' : 'btn-outline'">Отклонено</a>
+                   th:classappend="${filter == 'REJECTED'} ? 'btn-primary' : 'btn-outline'"
+                   th:text="${'Отклонено (' + rejectedCount + ')'}">Отклонено</a>
                 <a th:href="@{/mentor/room(filter='REWORK', sort=${sort})}" class="btn btn-sm"
-                   th:classappend="${filter == 'REWORK'} ? 'btn-primary' : 'btn-outline'">На доработке</a>
+                   th:classappend="${filter == 'REWORK'} ? 'btn-primary' : 'btn-outline'"
+                   th:text="${'На доработке (' + reworkCount + ')'}">На доработке</a>
             </div>
             <div style="display:flex;gap:0.4rem;">
                 <a th:href="@{/mentor/room(filter=${filter}, sort='time')}" class="btn btn-sm"
@@ -51,6 +56,10 @@
 
     <div th:if="${totalCount == 0}" class="alert alert-info">
         Администратор пока не назначил вам команды.
+    </div>
+
+    <div th:if="${totalCount > 0 and teams.isEmpty()}" class="alert alert-info">
+        В выбранной вкладке команд нет. Выберите другую вкладку выше.
     </div>
 
     <div class="card" th:if="${!teams.isEmpty()}">

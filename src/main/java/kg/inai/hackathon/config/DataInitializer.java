@@ -51,7 +51,7 @@ public class DataInitializer implements CommandLineRunner {
     @Override
     @Transactional
     public void run(String... args) {
-        if (userRepository.count() > 0) return;
+        if (userRepository.existsByEmailIgnoreCase("admin@hackaton.kg")) return;
 
         User admin = createUser("Айбек Администраторов", "admin@hackaton.kg", "Admin123",
                 EducationType.UNIVERSITY, "INAI.KG", "+996700000001");
@@ -102,7 +102,7 @@ public class DataInitializer implements CommandLineRunner {
         h.setRegDeadline(now.plus(3, ChronoUnit.DAYS));
         h.setSubmitDeadline(now.plus(5, ChronoUnit.DAYS));
         h.setMentorDeadline(now.plus(7, ChronoUnit.DAYS));
-        h.setJuryStart(now.minus(1, ChronoUnit.HOURS)); // Open for demo testing
+        h.setJuryStart(now.plus(8, ChronoUnit.DAYS));
         h.setJuryDeadline(now.plus(10, ChronoUnit.DAYS));
         h.setResultsDate(now.plus(11, ChronoUnit.DAYS));
         h.setMinTeamSize((short) 1);
@@ -144,6 +144,65 @@ public class DataInitializer implements CommandLineRunner {
 
         // Team 4: DRAFT (not submitted yet)
         createTeam(h, "GreenTech", "GRNT04", lead4, TeamStatus.DRAFT);
+
+        // Past (FINISHED) hackathon with published results
+        Hackathon past = new Hackathon();
+        past.setTitle("INAI Smart City Hackathon 2025");
+        past.setShortDescription("Проведённый городской хакатон по цифровым сервисам для Бишкека, транспорту и экологии.");
+        past.setTaskText("Разработайте прототип решения для умного города: мониторинг транспорта, экологии или городских обращений.");
+        past.setStatus(HackathonStatus.FINISHED);
+        past.setRegStart(now.minus(60, ChronoUnit.DAYS));
+        past.setRegDeadline(now.minus(50, ChronoUnit.DAYS));
+        past.setSubmitDeadline(now.minus(45, ChronoUnit.DAYS));
+        past.setMentorDeadline(now.minus(42, ChronoUnit.DAYS));
+        past.setJuryStart(now.minus(41, ChronoUnit.DAYS));
+        past.setJuryDeadline(now.minus(38, ChronoUnit.DAYS));
+        past.setResultsDate(now.minus(37, ChronoUnit.DAYS));
+        past.setMinTeamSize((short) 1);
+        past.setMaxTeamSize((short) 5);
+        past.setMentorsPerTeam((short) 1);
+        past.setAutoStages(false);
+        past.setResultsPublished(true);
+        past.setJuryMode(JuryMode.ALL_EVALUATE_ALL);
+        past.setCriteria(hackathonService.defaultCriteria(past));
+        past = hackathonRepository.save(past);
+
+        grant(mentor1, Role.MENTOR, past, admin);
+        grant(jury1, Role.JURY, past, admin);
+
+        Team p1 = createTeam(past, "BishkekAI", "BSHK01", user1, TeamStatus.WINNER);
+        p1.setPrizePlace("1 место");
+        teamRepository.save(p1);
+        createSubmission(p1, user1, "https://youtu.be/past1", "https://docs.google.com/presentation/d/past1", "https://github.com/inai/bishkek-ai");
+
+        Team p2 = createTeam(past, "EcoRoute", "ECOR02", user2, TeamStatus.WINNER);
+        p2.setPrizePlace("2 место");
+        teamRepository.save(p2);
+        createSubmission(p2, user2, "https://youtu.be/past2", "https://docs.google.com/presentation/d/past2", "https://github.com/inai/ecoroute");
+
+        // Upcoming (PUBLISHED) hackathon
+        Hackathon upcoming = new Hackathon();
+        upcoming.setTitle("INAI CyberSecurity & Cloud Cup 2027");
+        upcoming.setShortDescription("Предстоящий хакатон по кибербезопасности, защите данных и облачным технологиям.");
+        upcoming.setTaskText("Создайте инструмент анализа уязвимостей, защиты API или мониторинга облачной инфраструктуры.");
+        upcoming.setStatus(HackathonStatus.PUBLISHED);
+        upcoming.setRegStart(now.plus(10, ChronoUnit.DAYS));
+        upcoming.setRegDeadline(now.plus(25, ChronoUnit.DAYS));
+        upcoming.setSubmitDeadline(now.plus(30, ChronoUnit.DAYS));
+        upcoming.setMentorDeadline(now.plus(32, ChronoUnit.DAYS));
+        upcoming.setJuryStart(now.plus(33, ChronoUnit.DAYS));
+        upcoming.setJuryDeadline(now.plus(36, ChronoUnit.DAYS));
+        upcoming.setResultsDate(now.plus(37, ChronoUnit.DAYS));
+        upcoming.setMinTeamSize((short) 1);
+        upcoming.setMaxTeamSize((short) 5);
+        upcoming.setMentorsPerTeam((short) 1);
+        upcoming.setAutoStages(false);
+        upcoming.setJuryMode(JuryMode.ALL_EVALUATE_ALL);
+        upcoming.setCriteria(hackathonService.defaultCriteria(upcoming));
+        upcoming = hackathonRepository.save(upcoming);
+
+        grant(mentor1, Role.MENTOR, upcoming, admin);
+        grant(jury1, Role.JURY, upcoming, admin);
     }
 
     private User createUser(String name, String email, String rawPass, EducationType eduType, String inst, String phone) {

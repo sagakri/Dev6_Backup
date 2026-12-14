@@ -1,0 +1,76 @@
+================================================================================
+ОТЧЁТ ПО ИНТЕГРАЦИИ POSTGRESQL, НАПОЛНЕНИЮ БД И ИСПРАВЛЕНИЮ /mentor/room
+Проект: INAI Hackathon Platform
+Дата: 2026-12-09
+================================================================================
+
+1. ИНТЕГРАЦИЯ POSTGRESQL И ВОССТАНОВЛЕНИЕ ИЗ БЭКАПА
+--------------------------------------------------------------------------------
+- Установлен PostgreSQL 18 (pg_restore 18) для чтения архива формата 1.16:
+  C:\Users\sagakiri\Downloads\hackathon_db.backup
+- Инициализирован и запущен локальный кластер PostgreSQL (без пароля, auth=trust)
+  в каталоге C:\Users\sagakiri\pg16_hackathon на порту 5433.
+- Создана база данных hackathon_db и восстановлена схема hackathon (16 таблиц:
+  users, user_roles, hackathons, criteria, teams, team_members, submissions,
+  mentor_assignments, mentor_decisions, team_comments, jury_assignments,
+  jury_scores, audit_log, support_tickets, notifications, platform_settings).
+- В pom.xml добавлен драйвер org.postgresql:postgresql (runtime),
+  а com.h2database:h2 переведён в scope=test для сохранения работы автотестов.
+- В src/main/resources/application.properties настроено подключение:
+  * spring.datasource.url=jdbc:postgresql://localhost:5433/hackathon_db?currentSchema=hackathon
+  * spring.datasource.username=postgres (пароль пустой)
+  * spring.jpa.properties.hibernate.default_schema=hackathon
+  * spring.jpa.hibernate.ddl-auto=update
+  * spring.h2.console.enabled=false
+
+2. НАПОЛНЕНИЕ БД ДАННЫМИ (DataInitializer.java)
+--------------------------------------------------------------------------------
+- Исправлена проверка идемпотентности на existsByEmailIgnoreCase("admin@hackaton.kg"),
+  чтобы сидер корректно добавлял данные даже при наличии тестовой записи в дампе.
+- Добавлены учётные записи (таблица hackathon.users, 14 записей):
+  * Администратор (2FA): admin@hackaton.kg / Admin123, admin@inai.kg / admin123
+  * Менторы (2FA): mentor1@hackaton.kg, mentor2@hackaton.kg, mentor3@hackaton.kg / Mentor123
+  * Жюри (2FA): jury1@hackaton.kg, jury2@hackaton.kg / Jury123
+  * Тимлиды и участники: lead1..lead4@hackaton.kg, user1..user2@hackaton.kg / User1234
+- Добавлены хакатоны (таблица hackathon.hackathons, 3 записи):
+  * Текущий (RUNNING): INAI AI & FinTech Hackathon 2026
+    Команды: NeuralKG (APPROVED), FinFlow (IN_REVIEW), EduBot (SUBMITTED), GreenTech (DRAFT)
+  * Проведённый (FINISHED, results_published=true): INAI Smart City Hackathon 2025
+    Команды: BishkekAI (WINNER, 1 место), EcoRoute (WINNER, 2 место)
+  * Предстоящий (PUBLISHED): INAI CyberSecurity & Cloud Cup 2027
+- Исправлен порядок дат juryStart в DataInitializer.java (now + 8 дней) для
+  соблюдения CHECK-ограничения chk_hackathons__dates в PostgreSQL.
+
+3. ИСПРАВЛЕНИЕ /mentor/room И ВКЛАДОК КОМНАТЫ МЕНТОРА
+--------------------------------------------------------------------------------
+Причина сбоя (HTTP 500):
+- В сущности Hackathon (src/main/java/kg/inai/hackathon/entity/Hackathon.java)
+  над полем taskText стояла аннотация @Lob. В Hibernate 6 + PostgreSQL это
+  приводило к попытке чтения Large Object (PgClob) в режиме auto-commit
+  и ошибке: "Большие объекты не могут использоваться в режиме авто-подтверждения".
+
+Что исправлено:
+- Удалена аннотация @Lob у поля taskText (оставлен columnDefinition = "TEXT").
+- В таблице hackathon.hackathons обновлены значения task_text (заменены OID на текст).
+- В MentorController.java добавлен подсчёт количества команд по вкладкам:
+  unreviewedCount, approvedCount, rejectedCount, reworkCount.
+- В templates/mentor/room.html добавлено отображение счётчиков на кнопках вкладок
+  и информационное сообщение, если в выбранной вкладке нет команд.
+
+4. РЕЗУЛЬТАТЫ ПРОВЕРКИ
+--------------------------------------------------------------------------------
+- Юнит- и интеграционные тесты (.\mvnw.cmd test):
+  27 тестов пройдено, Failures: 0, Errors: 0, Skipped: 0.
+- Сборка JAR (.\mvnw.cmd package -DskipTests): BUILD SUCCESS.
+- Проверка маршрутов под mentor1@hackaton.kg (с прохождением 2FA):
+  * GET /mentor/room                         -> 200 OK
+  * GET /mentor/room?filter=unreviewed       -> 200 OK
+  * GET /mentor/room?filter=all&sort=time    -> 200 OK
+  * GET /mentor/room?filter=APPROVED         -> 200 OK
+  * GET /mentor/room?filter=REJECTED         -> 200 OK
+  * GET /mentor/room?filter=REWORK           -> 200 OK
+  * GET /mentor/room?filter=all&sort=name    -> 200 OK
+  * GET /mentor/profile                      -> 200 OK
+  * GET /mentor/teams/1                      -> 200 OK
+  * GET /mentor/teams/2                      -> 200 OK
+================================================================================

@@ -91,12 +91,29 @@ public class MentorController {
                     .findFirst().orElse(null);
         }
 
+        long unreviewedCount = allAssigned.stream()
+                .filter(t -> t.getStatus() == TeamStatus.IN_REVIEW || t.getStatus() == TeamStatus.SUBMITTED)
+                .count();
+        long approvedCount = allAssigned.stream()
+                .filter(t -> t.getStatus().isAtLeastApproved())
+                .count();
+        long rejectedCount = allAssigned.stream()
+                .filter(t -> t.getStatus() == TeamStatus.REJECTED)
+                .count();
+        long reworkCount = allAssigned.stream()
+                .filter(t -> t.getStatus() == TeamStatus.REWORK)
+                .count();
+
         model.addAttribute("teams", sorted);
         model.addAttribute("filter", filter);
         model.addAttribute("sort", sort);
         model.addAttribute("totalCount", total);
         model.addAttribute("reviewedCount", reviewed);
         model.addAttribute("remainingCount", remaining);
+        model.addAttribute("unreviewedCount", unreviewedCount);
+        model.addAttribute("approvedCount", approvedCount);
+        model.addAttribute("rejectedCount", rejectedCount);
+        model.addAttribute("reworkCount", reworkCount);
         model.addAttribute("hackathon", hackathon);
         model.addAttribute("deadlinePassed", hackathon != null && Instant.now().isAfter(hackathon.getMentorDeadline()));
         return "mentor/room";

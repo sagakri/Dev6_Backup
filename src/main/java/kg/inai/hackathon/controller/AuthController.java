@@ -14,6 +14,8 @@ import kg.inai.hackathon.security.TwoFactorService;
 import kg.inai.hackathon.service.PlatformSettingService;
 import kg.inai.hackathon.service.RateLimiterService;
 import kg.inai.hackathon.service.UserService;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
@@ -27,6 +29,8 @@ import java.util.stream.Collectors;
 
 @Controller
 public class AuthController {
+
+    private static final Logger log = LoggerFactory.getLogger(AuthController.class);
 
     private final UserService userService;
     private final UserRepository userRepository;
@@ -105,9 +109,11 @@ public class AuthController {
             return "redirect:/login";
         }
         if (twoFactorService.verifyCode(session, code)) {
+            log.info("2FA verification succeeded for user {}", p.getUser().getId());
             User user = userRepository.findById(p.getUser().getId()).orElse(p.getUser());
             return "redirect:" + AuthHandlers.resolveDefaultTargetUrl(user);
         }
+        log.warn("2FA verification failed for user {}", p.getUser().getId());
         ra.addFlashAttribute("error", "Неверный или просроченный код подтверждения");
         return "redirect:/2fa";
     }
@@ -128,6 +134,7 @@ public class AuthController {
 
     @PostMapping("/forgot-password")
     public String forgotPassword(@RequestParam String email, HttpServletRequest request, Model model) {
+        log.info("Password reset requested");
         String forwarded = request.getHeader("X-Forwarded-For");
         String clientIp = (forwarded != null && !forwarded.isBlank())
                 ? forwarded.split(",")[0].trim()
@@ -136,12 +143,8 @@ public class AuthController {
             model.addAttribute("error", "Слишком много запросов на восстановление пароля. Попробуйте через 15 минут.");
             return "auth/forgot_password";
         }
-        String token = userService.createResetToken(email);
-        // Same response regardless of whether email exists (TZ 6.4), plus prototype link hint in dev logs
+        userService.createResetToken(email);
         model.addAttribute("info", "Если указанный e-mail зарегистрирован, на него отправлена одноразовая ссылка для восстановления пароля (действует 30 минут).");
-        if (token != null) {
-            model.addAttribute("demoResetLink", "/reset-password?token=" + token);
-        }
         return "auth/forgot_password";
     }
 

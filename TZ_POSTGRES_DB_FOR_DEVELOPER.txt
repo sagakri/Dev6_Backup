@@ -1,0 +1,328 @@
+================================================================================
+ТЕХНИЧЕСКОЕ ЗАДАНИЕ ДЛЯ РАЗРАБОТЧИКА БД
+Тема: Проектирование, настройка безопасности и интеграция PostgreSQL
+      в проект «INAI Hackathon Platform (FIN-FUTURE 2026)»
+Статус документа: Для исполнителя (локальный файл, не для коммита в Git)
+================================================================================
+
+1. ЦЕЛЬ РАБОТЫ И КОНТЕКСТ ПРОЕКТА
+--------------------------------------------------------------------------------
+В текущем проекте (Java 17, Spring Boot 3.3.5, Spring Data JPA / Hibernate 6)
+используется временная локальная база данных H2 (файл ./data/hackathon.mv.db).
+
+Задача исполнителя:
+1) Спроектировать и развернуть промышленную базу данных PostgreSQL 15+
+   (на базе Supabase или выделенного сервера PostgreSQL).
+2) Настроить безопасную схему, права доступа, индексы, ограничения целостности
+   и резервное копирование.
+3) Подготовить SQL-миграцию (Flyway) и конфигурацию интеграции (профиль prod),
+   полностью совместимую с текущими JPA-сущностями проекта (пакет
+   kg.inai.hackathon.entity), НЕ ломая локальную работу команды на H2.
+
+2. ОБЯЗАТЕЛЬНЫЕ ПРАВИЛА СОВМЕСТИМОСТИ (ЧТОБЫ НЕ БЫЛО КОНФЛИКТОВ С H2)
+--------------------------------------------------------------------------------
+2.1. Разделение профилей Spring Boot:
+  - Профиль по умолчанию (application.properties) ОСТАЁТСЯ на H2 для локальной
+    разработки и автотестов. Менять его запрещено.
+  - Для PostgreSQL создаётся отдельный файл:
+      src/main/resources/application-prod.properties
+    который включается только при запуске с переменной:
+      SPRING_PROFILES_ACTIVE=prod
+
+2.2. Изоляция схемы в PostgreSQL / Supabase:
+  - В Supabase в схеме "auth" уже существует системная таблица auth.users.
+  - Во избежание конфликтов имён все 16 таблиц проекта ДОЛЖНЫ располагаться
+    в отдельной схеме: hackathon
+  - В JDBC URL обязательно указывать:
+      ?currentSchema=hackathon&sslmode=require
+  - В Hibernate задаётся:
+      spring.jpa.properties.hibernate.default_schema=hackathon
+
+2.3. Полное соответствие JPA-сущностям:
+  - Имена таблиц, колонок и типы данных обязаны на 100% совпадать с классами
+    в src/main/java/kg/inai/hackathon/entity/*.java, чтобы при запуске с
+      spring.jpa.hibernate.ddl-auto=validate
+    приложение стартовало без единой ошибки валидации схемы.
+
+3. ТРЕБОВАНИЯ ПО БЕЗОПАСНОСТИ БАЗЫ ДАННЫХ
+--------------------------------------------------------------------------------
+3.1. Принцип минимальных привилегий (две раздельные роли БД):
+  - Роль 1: hackathon_migrator (используется ТОЛЬКО при накатывании DDL/Flyway
+    миграций). Имеет права CREATE, ALTER на схему hackathon.
+  - Роль 2: hackathon_app (используется самим запущенным Spring Boot приложением).
+    * Разрешено: USAGE на схему hackathon; SELECT, INSERT, UPDATE, DELETE на
+      рабочие таблицы; USAGE, SELECT на все sequences.
+    * ЗАПРЕЩЕНО для hackathon_app: SUPERUSER, CREATEDB, CREATEROLE, DROP TABLE,
+      ALTER TABLE, TRUNCATE.
+    * ОСОБОЕ ТРЕБОВАНИЕ ДЛЯ ЖУРНАЛА АУДИТА (audit_log):
+      Для таблицы hackathon.audit_log роли hackathon_app разрешить ТОЛЬКО
+      SELECT и INSERT. Права UPDATE и DELETE для audit_log НЕ ВЫДАВАТЬ
+      (защита журнала действий от подделки и удаления, ТЗ 14.4).
+
+3.2. Шифрование и хранение секретов:
+  - Подключение к PostgreSQL строго по TLS/SSL (sslmode=require).
+  - Логины, пароли и JDBC URL передаются ТОЛЬКО через переменные окружения
+    (DB_URL, DB_USER, DB_PASS). Запрещено прописывать пароли в pom.xml,
+    application*.properties или коммитить их в Git.
+
+3.3. Защита от сетевых угроз и утечек:
+  - В application-prod.properties обязательно отключить H2 Console:
+      spring.h2.console.enabled=false
+  - Запретить прямой публичный доступ к порту 5432 без SSL и ограничить IP
+    (Firewall / Network Restrictions в Supabase), если используется VPS.
+  - В приложении в prod-режиме отключить или сменить пароли всех тестовых
+    аккаунтов из DataInitializer.java (admin@hackaton.kg, admin@inai.kg и др.).
+
+3.4. Ограничение пула соединений (защита от DoS и перегрузки БД):
+  - В application-prod.properties настроить HikariCP:
+      spring.datasource.hikari.maximum-pool-size=15
+      spring.datasource.hikari.minimum-idle=5
+      spring.datasource.hikari.connection-timeout=20000
+      spring.datasource.hikari.leak-detection-threshold=30000
+
+3.5. Резервное копирование и время:
+  - Все поля даты/времени в PostgreSQL: TIMESTAMPTZ (хранение строго в UTC).
+  - Настроить ежедневный автоматический бэкап со сроком хранения >= 30 дней
+    и провести тестовое восстановление из бэкапа перед запуском хакатона.
+
+4. ТРЕБОВАНИЯ К СХЕМЕ БД (16 ТАБЛИЦ, ОГРАНИЧЕНИЯ И ИНДЕКСЫ)
+--------------------------------------------------------------------------------
+Соглашение об именовании:
+  PK:     pk_<table_name>
+  FK:     fk_<table_name>__<ref_table>
+  UNIQUE: uk_<table_name>__<columns>
+  CHECK:  chk_<table_name>__<rule>
+  INDEX:  idx_<table_name>__<columns>
+
+Список таблиц для реализации в схеме hackathon (V1__init.sql):
+
+1) hackathon.users
+   - id                     BIGSERIAL CONSTRAINT pk_users PRIMARY KEY
+   - full_name              VARCHAR(100) NOT NULL
+   - email                  VARCHAR(150) NOT NULL CONSTRAINT uk_users__email UNIQUE
+   - password_hash          VARCHAR(255) NOT NULL
+   - education_type         VARCHAR(20) NOT NULL  -- SCHOOL, COLLEGE, UNIVERSITY
+   - institution            VARCHAR(150) NOT NULL
+   - grade                  SMALLINT NULL
+   - course                 SMALLINT NULL
+   - faculty                VARCHAR(150) NULL
+   - telegram               VARCHAR(100) NULL
+   - phone                  VARCHAR(20) NOT NULL
+   - instagram              VARCHAR(100) NULL
+   - extra_info             VARCHAR(500) NULL
+   - is_blocked             BOOLEAN NOT NULL DEFAULT FALSE
+   - failed_attempts        INTEGER NOT NULL DEFAULT 0
+   - locked_until           TIMESTAMPTZ NULL
+   - reset_token            VARCHAR(120) NULL
+   - reset_token_expires_at TIMESTAMPTZ NULL
+   - created_at             TIMESTAMPTZ NOT NULL DEFAULT NOW()
+   Индекс: idx_users__email (email)
+
+2) hackathon.hackathons
+   - id                     BIGSERIAL CONSTRAINT pk_hackathons PRIMARY KEY
+   - title                  VARCHAR(200) NOT NULL
+   - short_description      VARCHAR(300) NOT NULL
+   - task_text              TEXT NOT NULL
+   - banner_url             VARCHAR(500) NULL
+   - status                 VARCHAR(20) NOT NULL  -- DRAFT..ARCHIVED
+   - reg_start              TIMESTAMPTZ NOT NULL
+   - reg_deadline           TIMESTAMPTZ NOT NULL
+   - submit_deadline        TIMESTAMPTZ NOT NULL
+   - mentor_deadline        TIMESTAMPTZ NOT NULL
+   - jury_start             TIMESTAMPTZ NOT NULL
+   - jury_deadline          TIMESTAMPTZ NOT NULL
+   - results_date           TIMESTAMPTZ NOT NULL
+   - min_team_size          SMALLINT NOT NULL DEFAULT 1
+   - max_team_size          SMALLINT NOT NULL DEFAULT 5
+   - mentors_per_team       SMALLINT NOT NULL DEFAULT 1
+   - require_all_mentors    BOOLEAN NOT NULL DEFAULT FALSE
+   - auto_stages            BOOLEAN NOT NULL DEFAULT TRUE
+   - results_published      BOOLEAN NOT NULL DEFAULT FALSE
+   - jury_mode              VARCHAR(30) NOT NULL DEFAULT 'ALL_EVALUATE_ALL'
+   - show_mentor_comment_to_jury BOOLEAN NOT NULL DEFAULT TRUE
+   - checklist_items        TEXT NULL
+   CHECK (chk_hackathons__dates):
+     reg_start < reg_deadline AND reg_deadline < submit_deadline
+     AND submit_deadline < mentor_deadline AND mentor_deadline < jury_start
+     AND jury_start < jury_deadline AND jury_deadline <= results_date
+   CHECK (chk_hackathons__team_size):
+     min_team_size >= 1 AND max_team_size >= min_team_size AND mentors_per_team >= 1
+
+3) hackathon.user_roles
+   - id                     BIGSERIAL CONSTRAINT pk_user_roles PRIMARY KEY
+   - user_id                BIGINT NOT NULL CONSTRAINT fk_user_roles__users REFERENCES hackathon.users(id) ON DELETE CASCADE
+   - role                   VARCHAR(20) NOT NULL  -- USER, MENTOR, JURY, ADMIN
+   - hackathon_id           BIGINT NULL CONSTRAINT fk_user_roles__hackathons REFERENCES hackathon.hackathons(id) ON DELETE CASCADE
+   - granted_by             BIGINT NULL CONSTRAINT fk_user_roles__granted_by REFERENCES hackathon.users(id)
+   - granted_at             TIMESTAMPTZ NOT NULL DEFAULT NOW()
+   UNIQUE CONSTRAINT uk_user_roles__user_role_hack (user_id, role, hackathon_id)
+
+4) hackathon.criteria
+   - id                     BIGSERIAL CONSTRAINT pk_criteria PRIMARY KEY
+   - hackathon_id           BIGINT NOT NULL CONSTRAINT fk_criteria__hackathons REFERENCES hackathon.hackathons(id) ON DELETE CASCADE
+   - name                   VARCHAR(150) NOT NULL
+   - description            VARCHAR(500) NULL
+   - weight                 SMALLINT NOT NULL CONSTRAINT chk_criteria__weight CHECK (weight BETWEEN 1 AND 100)
+   - max_score              SMALLINT NOT NULL DEFAULT 10 CONSTRAINT chk_criteria__max_score CHECK (max_score > 0)
+   - sort_order             SMALLINT NOT NULL DEFAULT 1
+   Индекс: idx_criteria__hackathon (hackathon_id, sort_order)
+
+5) hackathon.teams
+   - id                     BIGSERIAL CONSTRAINT pk_teams PRIMARY KEY
+   - hackathon_id           BIGINT NOT NULL CONSTRAINT fk_teams__hackathons REFERENCES hackathon.hackathons(id) ON DELETE CASCADE
+   - name                   VARCHAR(50) NOT NULL
+   - join_code              VARCHAR(6) NOT NULL CONSTRAINT uk_teams__join_code UNIQUE
+   - teamlead_id            BIGINT NOT NULL CONSTRAINT fk_teams__teamlead REFERENCES hackathon.users(id)
+   - status                 VARCHAR(20) NOT NULL  -- DRAFT..WINNER
+   - prize_place            VARCHAR(100) NULL
+   - created_at             TIMESTAMPTZ NOT NULL DEFAULT NOW()
+   UNIQUE CONSTRAINT uk_teams__hack_name (hackathon_id, name)
+   Индекс: idx_teams__hack_status (hackathon_id, status)
+
+6) hackathon.team_members
+   - team_id                BIGINT NOT NULL CONSTRAINT fk_team_members__teams REFERENCES hackathon.teams(id) ON DELETE CASCADE
+   - user_id                BIGINT NOT NULL CONSTRAINT fk_team_members__users REFERENCES hackathon.users(id) ON DELETE CASCADE
+   - joined_at              TIMESTAMPTZ NOT NULL DEFAULT NOW()
+   CONSTRAINT pk_team_members PRIMARY KEY (team_id, user_id)
+
+7) hackathon.submissions
+   - id                     BIGSERIAL CONSTRAINT pk_submissions PRIMARY KEY
+   - team_id                BIGINT NOT NULL CONSTRAINT fk_submissions__teams REFERENCES hackathon.teams(id) ON DELETE CASCADE
+   - version                SMALLINT NOT NULL CONSTRAINT chk_submissions__version CHECK (version >= 1)
+   - video_url              VARCHAR(500) NOT NULL
+   - presentation_url       VARCHAR(500) NOT NULL
+   - project_url            VARCHAR(500) NOT NULL
+   - submitted_by           BIGINT NOT NULL CONSTRAINT fk_submissions__users REFERENCES hackathon.users(id)
+   - submitted_at           TIMESTAMPTZ NOT NULL DEFAULT NOW()
+   Индекс: idx_submissions__team_version (team_id, version DESC)
+
+8) hackathon.mentor_assignments
+   - id                     BIGSERIAL CONSTRAINT pk_mentor_assignments PRIMARY KEY
+   - team_id                BIGINT NOT NULL CONSTRAINT fk_mentor_assignments__teams REFERENCES hackathon.teams(id) ON DELETE CASCADE
+   - mentor_id              BIGINT NOT NULL CONSTRAINT fk_mentor_assignments__mentor REFERENCES hackathon.users(id)
+   - assigned_by            BIGINT NOT NULL CONSTRAINT fk_mentor_assignments__admin REFERENCES hackathon.users(id)
+   - assigned_at            TIMESTAMPTZ NOT NULL DEFAULT NOW()
+   - is_active              BOOLEAN NOT NULL DEFAULT TRUE
+   Индекс: idx_mentor_assignments__mentor_active (mentor_id, is_active)
+
+9) hackathon.mentor_decisions
+   - id                     BIGSERIAL CONSTRAINT pk_mentor_decisions PRIMARY KEY
+   - team_id                BIGINT NOT NULL CONSTRAINT fk_mentor_decisions__teams REFERENCES hackathon.teams(id) ON DELETE CASCADE
+   - mentor_id              BIGINT NOT NULL CONSTRAINT fk_mentor_decisions__mentor REFERENCES hackathon.users(id)
+   - decision               VARCHAR(10) NOT NULL  -- PASS, REJECT, REWORK
+   - comment                VARCHAR(1000) NULL
+   - checklist_json         TEXT NULL
+   - decided_at             TIMESTAMPTZ NOT NULL DEFAULT NOW()
+   Индекс: idx_mentor_decisions__team_date (team_id, decided_at DESC)
+
+10) hackathon.team_comments
+    - id                    BIGSERIAL CONSTRAINT pk_team_comments PRIMARY KEY
+    - team_id               BIGINT NOT NULL CONSTRAINT fk_team_comments__teams REFERENCES hackathon.teams(id) ON DELETE CASCADE
+    - author_id             BIGINT NOT NULL CONSTRAINT fk_team_comments__author REFERENCES hackathon.users(id)
+    - body                  VARCHAR(2000) NOT NULL
+    - created_at            TIMESTAMPTZ NOT NULL DEFAULT NOW()
+
+11) hackathon.jury_assignments
+    - team_id               BIGINT NOT NULL CONSTRAINT fk_jury_assignments__teams REFERENCES hackathon.teams(id) ON DELETE CASCADE
+    - jury_id               BIGINT NOT NULL CONSTRAINT fk_jury_assignments__jury REFERENCES hackathon.users(id) ON DELETE CASCADE
+    - assigned_at           TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    CONSTRAINT pk_jury_assignments PRIMARY KEY (team_id, jury_id)
+
+12) hackathon.jury_scores
+    - id                    BIGSERIAL CONSTRAINT pk_jury_scores PRIMARY KEY
+    - team_id               BIGINT NOT NULL CONSTRAINT fk_jury_scores__teams REFERENCES hackathon.teams(id) ON DELETE CASCADE
+    - jury_id               BIGINT NOT NULL CONSTRAINT fk_jury_scores__jury REFERENCES hackathon.users(id)
+    - criterion_id          BIGINT NOT NULL CONSTRAINT fk_jury_scores__criteria REFERENCES hackathon.criteria(id) ON DELETE CASCADE
+    - score                 SMALLINT NOT NULL CONSTRAINT chk_jury_scores__nonneg CHECK (score >= 0)
+    - comment               VARCHAR(500) NULL
+    - is_draft              BOOLEAN NOT NULL DEFAULT FALSE
+    - scored_at             TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    UNIQUE CONSTRAINT uk_jury_scores__team_jury_crit (team_id, jury_id, criterion_id)
+    Индекс: idx_jury_scores__team_jury (team_id, jury_id)
+
+13) hackathon.audit_log
+    - id                    BIGSERIAL CONSTRAINT pk_audit_log PRIMARY KEY
+    - actor_id              BIGINT NULL
+    - actor_name            VARCHAR(150) NULL
+    - actor_role            VARCHAR(50) NULL
+    - action                VARCHAR(50) NOT NULL
+    - entity                VARCHAR(50) NOT NULL
+    - entity_id             BIGINT NULL
+    - old_value             TEXT NULL
+    - new_value             TEXT NULL
+    - ip_address            VARCHAR(45) NULL
+    - created_at            TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    Индекс: idx_audit_log__created_actor (created_at DESC, actor_id)
+
+14) hackathon.support_tickets
+    - id                    BIGSERIAL CONSTRAINT pk_support_tickets PRIMARY KEY
+    - user_id               BIGINT NULL CONSTRAINT fk_support_tickets__users REFERENCES hackathon.users(id)
+    - email                 VARCHAR(150) NULL
+    - subject               VARCHAR(200) NOT NULL
+    - body                  TEXT NOT NULL
+    - reply                 TEXT NULL
+    - status                VARCHAR(20) NOT NULL  -- NEW, IN_PROGRESS, CLOSED
+    - assigned_to           BIGINT NULL CONSTRAINT fk_support_tickets__admin REFERENCES hackathon.users(id)
+    - created_at            TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    - closed_at             TIMESTAMPTZ NULL
+
+15) hackathon.notifications
+    - id                    BIGSERIAL CONSTRAINT pk_notifications PRIMARY KEY
+    - user_id               BIGINT NOT NULL CONSTRAINT fk_notifications__users REFERENCES hackathon.users(id) ON DELETE CASCADE
+    - type                  VARCHAR(50) NOT NULL
+    - title                 VARCHAR(200) NOT NULL
+    - body                  TEXT NOT NULL
+    - is_read               BOOLEAN NOT NULL DEFAULT FALSE
+    - sent_email            BOOLEAN NOT NULL DEFAULT FALSE
+    - created_at            TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    Индекс: idx_notifications__user_read (user_id, is_read, created_at DESC)
+
+16) hackathon.platform_settings
+    - setting_key           VARCHAR(100) CONSTRAINT pk_platform_settings PRIMARY KEY
+    - setting_value         TEXT NOT NULL
+
+5. ПОШАГОВАЯ ИНСТРУКЦИЯ ПО ИНТЕГРАЦИИ В НАШ ПРОЕКТ
+--------------------------------------------------------------------------------
+Шаг 1. Добавить в pom.xml зависимости (scope runtime / compile):
+  - org.postgresql:postgresql
+  - org.flywaydb:flyway-core
+  - org.flywaydb:flyway-database-postgresql
+
+Шаг 2. Создать миграцию Flyway:
+  - Файл: src/main/resources/db/migration/V1__init.sql (с DDL из раздела 4).
+  - Внимание: в application.properties (для H2) указать:
+      spring.flyway.enabled=false
+    чтобы Flyway не мешал локальной H2 и тестам!
+  - В application-prod.properties (для PostgreSQL) указать:
+      spring.flyway.enabled=true
+      spring.flyway.schemas=hackathon
+      spring.flyway.default-schema=hackathon
+      spring.jpa.hibernate.ddl-auto=validate
+
+Шаг 3. Подготовить Dockerfile и запустить проверку:
+  - Запустить проект локально с профилем prod против тестового PostgreSQL/Supabase:
+      $env:SPRING_PROFILES_ACTIVE="prod"
+      $env:DB_URL="jdbc:postgresql://<HOST>:5432/postgres?currentSchema=hackathon&sslmode=require"
+      $env:DB_USER="hackathon_app"
+      $env:DB_PASS="<SECRET>"
+      java -jar target\hackathon-platform-1.0.0.jar
+  - Убедиться, что:
+      1) Flyway успешно применил V1__init.sql;
+      2) Hibernate validate прошёл без ошибок;
+      3) Попытка выполнить DELETE FROM hackathon.audit_log под ролью
+         hackathon_app отклоняется PostgreSQL (permission denied).
+
+6. КРИТЕРИИ ПРИЁМКИ РАБОТЫ ИСПОЛНИТЕЛЯ
+--------------------------------------------------------------------------------
+[ ] База PostgreSQL развёрнута в отдельной схеме hackathon, подключён SSL.
+[ ] Созданы раздельные роли hackathon_migrator и hackathon_app; у hackathon_app
+    нет прав DROP/ALTER/TRUNCATE и нет UPDATE/DELETE на таблицу audit_log.
+[ ] Передан SQL-скрипт V1__init.sql со всеми 16 таблицами, FK, UNIQUE, CHECK
+    и индексами.
+[ ] Подготовлен application-prod.properties без захардкоженных паролей и с
+    отключённой H2-консолью.
+[ ] Локальные тесты (.\mvnw.cmd test на H2) продолжают проходить на 100%.
+[ ] Приложение успешно стартует с SPRING_PROFILES_ACTIVE=prod и
+    spring.jpa.hibernate.ddl-auto=validate.
+[ ] Настроены ежедневные бэкапы и проверено восстановление.
+================================================================================
